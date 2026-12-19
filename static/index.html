@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vision OCR To-Do App (FastAPI)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.6rem; }
+    .subtitle { color: var(--muted); margin-bottom: 20px; font-size: 0.95rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 20px;
+      max-width: 1120px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.15rem; }
+    canvas {
+      display: block;
+      background: #ffffff;
+      border-radius: 8px;
+      border: 2px solid var(--border);
+      cursor: crosshair;
+      touch-action: none;
+      margin-bottom: 12px;
+      max-width: 100%;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary { background: #475569; color: var(--text); }
+    button.danger { background: var(--red); color: var(--text); padding: 4px 10px; font-size: 0.85rem; }
+    input[type="text"], input[type="number"], select {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    input[type="text"] { flex: 1; min-width: 160px; }
+    .status { font-size: 0.9rem; color: var(--muted); margin: 8px 0; min-height: 20px; }
+    .status.error { color: #fca5a5; }
+    .ocr-preview {
+      width: 100%;
+      max-height: 220px;
+      object-fit: contain;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      margin-top: 8px;
+      display: none;
+    }
+    .bars { display: grid; gap: 4px; margin-top: 10px; }
+    .bar-row { display: grid; grid-template-columns: 18px 1fr 44px; gap: 8px; align-items: center; font-size: 0.8rem; }
+    .bar-track { background: #0f172a; height: 10px; border-radius: 6px; overflow: hidden; }
+    .bar-fill { background: var(--green); height: 100%; width: 0%; transition: width 0.2s; }
+    ul { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+    li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    li.done .todo-title { text-decoration: line-through; color: var(--muted); }
+    .todo-title { flex: 1; min-width: 140px; word-break: break-word; }
+    .badge {
+      background: #1d4ed8;
+      color: #dbeafe;
+      font-size: 0.78rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .tag {
+      background: #334155;
+      color: #e2e8f0;
+      font-size: 0.75rem;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .empty-state { color: var(--muted); font-size: 0.9rem; padding: 12px 4px; }
+  </style>
+</head>
+<body>
+  <div style="max-width: 1120px; margin: 0 auto;">
+    <h1>Vision OCR To-Do App</h1>
+    <div class="subtitle">
+      FastAPI To-Do Manager with MNIST single-digit recognition, EasyOCR, and TrOCR handwriting recognition.
+      <a href="/docs" style="color: var(--accent); margin-left: 8px;">Swagger API Docs</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>1. OCR Pad & Image Upload</h2>
+      <canvas id="pad" width="300" height="280"></canvas>
+      <div class="row">
+        <select id="ocrMode" aria-label="OCR Mode">
+          <option value="digit">digit (MNIST 0-9)</option>
+          <option value="general">general (EasyOCR)</option>
+          <option value="handwriting">handwriting (TrOCR)</option>
+        </select>
+        <select id="threshold" aria-label="Threshold mode">
+          <option value="adaptive">adaptive</option>
+          <option value="otsu">otsu</option>
+        </select>
+        <select id="ink" aria-label="Ink polarity">
+          <option value="dark">dark ink</option>
+          <option value="light">light ink</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="predictBtn" type="button">Run OCR on Pad</button>
+        <button id="createFromPadBtn" type="button" class="secondary">Create Tasks from Image/Pad</button>
+        <button id="clearBtn" type="button" class="secondary">Clear</button>
+      </div>
+      <div class="row">
+        <input id="fileInput" type="file" accept="image/*" />
+      </div>
+      <div id="predStatus" class="status">Draw a digit or note above, or upload an image.</div>
+      <img id="annotatedPreview" class="ocr-preview" alt="Annotated OCR output" />
+      <div id="bars" class="bars"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. To-Do List (FastAPI + SQLite)</h2>
+      <div class="row">
+        <input id="todoTitle" type="text" maxlength="200" placeholder="Enter a task..." />
+        <input id="todoPriority" type="number" min="0" max="9" value="0" style="width: 68px;" title="Priority (0-9)" />
+      </div>
+      <div class="row">
+        <input id="todoTags" type="text" placeholder="Comma-separated tags (e.g. work, urgent)" />
+      </div>
+      <div class="row">
+        <button id="addTodoBtn" type="button">Add Task</button>
+        <button id="addWithDigitPriorityBtn" type="button" class="secondary">Add Task + Read Priority from Pad</button>
+      </div>
+      <div id="todoStatus" class="status"></div>
+      <ul id="todoList"></ul>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("pad");
+    const ctx = canvas.getContext("2d");
+    const ocrMode = document.getElementById("ocrMode");
+    const thresholdEl = document.getElementById("threshold");
+    const inkEl = document.getElementById("ink");
+    const predStatus = document.getElementById("predStatus");
+    const todoStatus = document.getElementById("todoStatus");
+    const barsEl = document.getElementById("bars");
+    const annotatedPreview = document.getElementById("annotatedPreview");
+    const todoList = document.getElementById("todoList");
+    const todoTitle = document.getElementById("todoTitle");
+    const todoPriority = document.getElementById("todoPriority");
+    const todoTags = document.getElementById("todoTags");
+    const fileInput = document.getElementById("fileInput");
+
+    const predictBtn = document.getElementById("predictBtn");
+    const createFromPadBtn = document.getElementById("createFromPadBtn");
+    const addTodoBtn = document.getElementById("addTodoBtn");
+    const addWithDigitPriorityBtn = document.getElementById("addWithDigitPriorityBtn");
+
+    let drawing = false;
+    let lastConfidence = null;
+    let lastSourceMode = "manual";
+
+    function setStatus(el, message, isError = false) {
+      el.textContent = message;
+      el.classList.toggle("error", isError);
+    }
+
+    function setBusy(busy) {
+      predictBtn.disabled = busy;
+      createFromPadBtn.disabled = busy;
+      addTodoBtn.disabled = busy;
+      addWithDigitPriorityBtn.disabled = busy;
+    }
+
+    function resetCanvas() {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = "#000000";
+      ctx.lineWidth = 16;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+    }
+    resetCanvas();
+
+    function getPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      return {
+        x: (e.clientX - rect.left) * scaleX,
+        y: (e.clientY - rect.top) * scaleY,
+      };
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      drawing = true;
+      const p = getPos(e);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drawing) return;
+      const p = getPos(e);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    });
+    window.addEventListener("pointerup", () => { drawing = false; });
+
+    function canvasToBlob() {
+      return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    }
+
+    function renderBars(probs) {
+      barsEl.replaceChildren();
+      if (!Array.isArray(probs) || probs.length === 0) return;
+
+      probs.forEach((p, idx) => {
+        const clamped = Math.max(0, Math.min(1, Number(p) || 0));
+        const row = document.createElement("div");
+        row.className = "bar-row";
+
+        const label = document.createElement("span");
+        label.textContent = String(idx);
+
+        const track = document.createElement("div");
+        track.className = "bar-track";
+        const fill = document.createElement("div");
+        fill.className = "bar-fill";
+        fill.style.width = `${(clamped * 100).toFixed(1)}%`;
+        track.appendChild(fill);
+
+        const pct = document.createElement("span");
+        pct.textContent = `${Math.round(clamped * 100)}%`;
+
+        row.append(label, track, pct);
+        barsEl.appendChild(row);
+      });
+    }
+    renderBars(Array(10).fill(0));
+
+    async function parseJsonSafe(res) {
+      try {
+        return await res.json();
+      } catch {
+        return { detail: `HTTP ${res.status}` };
+      }
+    }
+
+    async function runOcr(blob, modeOverride = null) {
+      const mode = modeOverride || ocrMode.value;
+      const fd = new FormData();
+      fd.append("file", blob, "input.png");
+      fd.append("mode", mode);
+      fd.append("languages", "en");
+      fd.append("threshold", thresholdEl.value);
+      fd.append("ink", inkEl.value);
+
+      setBusy(true);
+      setStatus(predStatus, `Running ${mode} OCR...`);
+      try {
+        const res = await fetch("/ocr", { method: "POST", body: fd });
+        const data = await parseJsonSafe(res);
+        if (!res.ok) {
+          setStatus(predStatus, data.detail || "OCR failed.", true);
+          return null;
+        }
+        renderBars(data.probabilities || []);
+        if (data.annotated_image) {
+          annotatedPreview.src = data.annotated_image;
+          annotatedPreview.style.display = "block";
+        }
+        if (data.detected) {
+          if (mode === "digit" && /^\d$/.test(data.text)) {
+            todoPriority.value = data.text;
+          }
+          lastConfidence = data.avg_confidence;
+          lastSourceMode = mode;
+          setStatus(
+            predStatus,
+            `Detected (${mode}): "${data.text}" (${(data.avg_confidence * 100).toFixed(1)}%) in ${data.infer_ms} ms`
+          );
+        } else {
+          lastConfidence = null;
+          lastSourceMode = "manual";
+          setStatus(predStatus, "No readable text or digit detected.");
+        }
+        return data;
+      } catch (err) {
+        setStatus(predStatus, `Network error: ${err.message}`, true);
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function getActiveImageBlob() {
+      if (fileInput.files && fileInput.files[0]) {
+        return fileInput.files[0];
+      }
+      return canvasToBlob();
+    }
+
+    predictBtn.onclick = async () => {
+      const blob = await getActiveImageBlob();
+      if (blob) await runOcr(blob);
+    };
+
+    createFromPadBtn.onclick = async () => {
+      const blob = await getActiveImageBlob();
+      if (!blob) return;
+
+      const fd = new FormData();
+      fd.append("file", blob, "notes.png");
+      fd.append("mode", ocrMode.value);
+      fd.append("languages", "en");
+      fd.append("split_lines", "true");
+      fd.append("default_priority", String(Math.max(0, Math.min(9, Number(todoPriority.value) || 0))));
+      fd.append("threshold", thresholdEl.value);
+      fd.append("ink", inkEl.value);
+
+      setBusy(true);
+      setStatus(todoStatus, "Extracting tasks from image...");
+      try {
+        const res = await fetch("/todos/from-image", { method: "POST", body: fd });
+        const data = await parseJsonSafe(res);
+        if (!res.ok) {
+          setStatus(todoStatus, data.detail || "Could not create tasks from image.", true);
+          return;
+        }
+        if (data.ocr && data.ocr.annotated_image) {
+          annotatedPreview.src = data.ocr.annotated_image;
+          annotatedPreview.style.display = "block";
+        }
+        renderBars((data.ocr && data.ocr.probabilities) || []);
+        setStatus(todoStatus, `Created ${data.created_todos.length} task(s) from image.`);
+        await loadTodos();
+      } catch (err) {
+        setStatus(todoStatus, `Network error: ${err.message}`, true);
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    document.getElementById("clearBtn").onclick = () => {
+      resetCanvas();
+      fileInput.value = "";
+      lastConfidence = null;
+      lastSourceMode = "manual";
+      annotatedPreview.style.display = "none";
+      annotatedPreview.removeAttribute("src");
+      renderBars(Array(10).fill(0));
+      setStatus(predStatus, "Canvas cleared.");
+    };
+
+    fileInput.onchange = async () => {
+      if (fileInput.files && fileInput.files[0]) {
+        await runOcr(fileInput.files[0]);
+      }
+    };
+
+    function parseTagInput() {
+      return todoTags.value
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+    }
+
+    function createTodoElement(item) {
+      const li = document.createElement("li");
+      if (item.completed) li.classList.add("done");
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = Boolean(item.completed);
+      checkbox.addEventListener("change", () => toggleTodo(item.id, checkbox.checked));
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "todo-title";
+      titleSpan.textContent = item.title;
+
+      const priorityBadge = document.createElement("span");
+      priorityBadge.className = "badge";
+      const confSuffix =
+        typeof item.confidence === "number" ? ` (${Math.round(item.confidence * 100)}%)` : "";
+      priorityBadge.textContent = `P${item.priority}${confSuffix}`;
+
+      li.append(checkbox, titleSpan, priorityBadge);
+
+      if (Array.isArray(item.tags)) {
+        item.tags.forEach((tag) => {
+          const tagEl = document.createElement("span");
+          tagEl.className = "tag";
+          tagEl.textContent = `#${tag}`;
+          li.appendChild(tagEl);
+        });
+      }
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "danger";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.addEventListener("click", () => removeTodo(item.id));
+      li.appendChild(deleteBtn);
+
+      return li;
+    }
+
+    async function loadTodos() {
+      try {
+        const res = await fetch("/todos?limit=200");
+        const items = await parseJsonSafe(res);
+        if (!res.ok) {
+          setStatus(todoStatus, items.detail || "Failed to load tasks.", true);
+          return;
+        }
+        todoList.replaceChildren();
+        if (!items.length) {
+          const empty = document.createElement("li");
+          empty.className = "empty-state";
+          empty.textContent = "No tasks yet. Add one above or scan an image.";
+          todoList.appendChild(empty);
+          return;
+        }
+        items.forEach((item) => todoList.appendChild(createTodoElement(item)));
+      } catch (err) {
+        setStatus(todoStatus, `Could not reach API: ${err.message}`, true);
+      }
+    }
+
+    async function createTaskRequest(title, priority, sourceMode, confidence) {
+      const res = await fetch("/todos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          priority,
+          tags: parseTagInput(),
+          source_mode: sourceMode,
+          confidence,
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) {
+        setStatus(todoStatus, data.detail || "Failed to add task.", true);
+        return false;
+      }
+      todoTitle.value = "";
+      todoTags.value = "";
+      lastConfidence = null;
+      lastSourceMode = "manual";
+      setStatus(todoStatus, `Added task with priority P${data.priority}.`);
+      await loadTodos();
+      return true;
+    }
+
+    addTodoBtn.onclick = async () => {
+      const title = todoTitle.value.trim();
+      if (!title) {
+        setStatus(todoStatus, "Enter a non-empty task title.", true);
+        return;
+      }
+      setBusy(true);
+      try {
+        await createTaskRequest(
+          title,
+          Math.max(0, Math.min(9, Number(todoPriority.value) || 0)),
+          lastSourceMode,
+          lastConfidence
+        );
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    addWithDigitPriorityBtn.onclick = async () => {
+      const title = todoTitle.value.trim();
+      if (!title) {
+        setStatus(todoStatus, "Enter a task title first.", true);
+        return;
+      }
+      const blob = await canvasToBlob();
+      const ocr = await runOcr(blob, "digit");
+      if (!ocr || !ocr.detected || !/^\d$/.test(ocr.text)) {
+        setStatus(todoStatus, "Could not recognize a digit (0-9) on the pad.", true);
+        return;
+      }
+      setBusy(true);
+      try {
+        await createTaskRequest(title, Number(ocr.text), "digit", ocr.avg_confidence);
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    async function toggleTodo(id, completed) {
+      const res = await fetch(`/todos/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ completed }),
+      });
+      if (!res.ok) {
+        const data = await parseJsonSafe(res);
+        setStatus(todoStatus, data.detail || "Failed to update task.", true);
+      }
+      await loadTodos();
+    }
+
+    async function removeTodo(id) {
+      const res = await fetch(`/todos/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await parseJsonSafe(res);
+        setStatus(todoStatus, data.detail || "Failed to delete task.", true);
+      }
+      await loadTodos();
+    }
+
+    loadTodos();
+  </script>
+</body>
+</html>
